@@ -88,10 +88,9 @@ cc_library_shared {
         "true": ["-DUSE_YCRCB_CAMERA_PREVIEW_VENUS"],
         default: [],
     }),
-    export_cflags: select(soong_config_variable("qtidisplay", "gralloc_handle_has_reserved_size"), {
-        "true": ["-DGRALLOC_HANDLE_HAS_RESERVED_SIZE"],
-        default: [],
-    }),
+    // [openui] LineageOS exports -DGRALLOC_HANDLE_HAS_RESERVED_SIZE here with "export_cflags", a
+    // property of its Soong that AOSP lacks. tucana uses the Android 11 layout of the handle, without
+    // reserved_size, so the variable stays unset and there is nothing to export.
     srcs: [
         "gr_allocator.cpp",
         "gr_buf_mgr.cpp",
