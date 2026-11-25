@@ -81,6 +81,14 @@ enum struct DRMOps {
    */
   PLANE_SET_ROTATION,
   /*
+   * Op: Xiaomi FOD flag of the plane ("fod" plane property).
+   * Present in the MIUI libsdedrm.so between ROTATION and ALPHA; kept only so
+   * the opcodes match that blob. Not used by SDM.
+   * Arg: uint32_t - Plane ID
+   *      uint32_t - fod value
+   */
+  PLANE_SET_FOD,
+  /*
    * Op: Sets plane alpha
    * Arg: uint32_t - Plane ID
    *      uint32_t - alpha value
@@ -306,6 +314,13 @@ enum struct DRMOps {
    */
   CRTC_SET_CAPTURE_MODE,
   /*
+   * Op: Xiaomi "mi_fod_sync_info" CRTC property (MIUI libsdedrm.so).
+   * Kept only so the opcodes match that blob. Not used by SDM.
+   * Arg: uint32_t - CRTC ID
+   *      uint32_t - value
+   */
+  CRTC_SET_MI_FOD_SYNC_INFO,
+  /*
    * Op: Sets Idle PC state for CRTC.
    * Arg: uint32_t - CRTC ID
    *      uint32_t - idle pc state
@@ -398,6 +413,12 @@ enum struct DRMOps {
    */
   CONNECTOR_SET_TOPOLOGY_CONTROL,
 };
+
+// Opcode numbering must match the MIUI libsdedrm.so (59 ops).
+static_assert(static_cast<int>(DRMOps::PLANE_SET_POST_PROC) == 22 &&
+              static_cast<int>(DRMOps::CRTC_SET_IDLE_PC_STATE) == 44 &&
+              static_cast<int>(DRMOps::CONNECTOR_SET_TOPOLOGY_CONTROL) == 58,
+              "DRMOps must match the MIUI libsdedrm.so numbering");
 
 enum struct DRMRotation {
   FLIP_H = 0x1,
