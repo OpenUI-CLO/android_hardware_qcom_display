@@ -85,7 +85,7 @@ enum struct DRMOps {
    * Present in the MIUI libsdedrm.so between ROTATION and ALPHA; kept only so
    * the opcodes match that blob. Not used by SDM.
    * Arg: uint32_t - Plane ID
-   *      uint32_t - fod value
+   *      uint32_t - fod value (the blob reads only the low byte)
    */
   PLANE_SET_FOD,
   /*
@@ -415,8 +415,18 @@ enum struct DRMOps {
 };
 
 // Opcode numbering must match the MIUI libsdedrm.so (59 ops).
-static_assert(static_cast<int>(DRMOps::PLANE_SET_POST_PROC) == 22 &&
+// Besides the last op of each class, pin the two Xiaomi ops and the opcodes
+// the blob dispatches on (scaler configs, class boundaries, DPPS).
+static_assert(static_cast<int>(DRMOps::PLANE_SET_FOD) == 5 &&
+              static_cast<int>(DRMOps::PLANE_SET_SCALER_CONFIG) == 14 &&
+              static_cast<int>(DRMOps::PLANE_SET_POST_PROC) == 22 &&
+              static_cast<int>(DRMOps::CRTC_SET_ACTIVE) == 23 &&
+              static_cast<int>(DRMOps::CRTC_SET_DEST_SCALER_CONFIG) == 35 &&
+              static_cast<int>(DRMOps::CRTC_SET_MI_FOD_SYNC_INFO) == 43 &&
               static_cast<int>(DRMOps::CRTC_SET_IDLE_PC_STATE) == 44 &&
+              static_cast<int>(DRMOps::CONNECTOR_GET_RETIRE_FENCE) == 45 &&
+              static_cast<int>(DRMOps::DPPS_CACHE_FEATURE) == 55 &&
+              static_cast<int>(DRMOps::DPPS_COMMIT_FEATURE) == 56 &&
               static_cast<int>(DRMOps::CONNECTOR_SET_TOPOLOGY_CONTROL) == 58,
               "DRMOps must match the MIUI libsdedrm.so numbering");
 
