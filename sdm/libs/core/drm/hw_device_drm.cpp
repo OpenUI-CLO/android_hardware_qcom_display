@@ -1082,6 +1082,16 @@ DisplayError HWDeviceDRM::DozeSuspend(const HWQosData &qos_data, int *release_fe
 }
 
 void HWDeviceDRM::SetQOSData(const HWQosData &qos_data) {
+  // Without libsdmextension, ResourceDefault leaves every QoS vote at 0. Sending those zeros sets
+  // bw_control in the SDE driver, which then takes them literally: after the first CRTC disable the
+  // MDP clock is dropped to its lowest level and never raised again, and a command-mode panel
+  // underflows on the next power-on. Send nothing instead, so the driver keeps voting its maximum
+  // clock and bandwidth, as it does for a client without QoS.
+  if (!qos_data.clock_hz && !qos_data.core_ab_bps && !qos_data.core_ib_bps &&
+      !qos_data.llcc_ab_bps && !qos_data.llcc_ib_bps && !qos_data.dram_ab_bps &&
+      !qos_data.dram_ib_bps && !qos_data.rot_prefill_bw_bps && !qos_data.rot_clock_hz) {
+    return;
+  }
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_CORE_CLK, token_.crtc_id, qos_data.clock_hz);
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_CORE_AB, token_.crtc_id, qos_data.core_ab_bps);
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_CORE_IB, token_.crtc_id, qos_data.core_ib_bps);
