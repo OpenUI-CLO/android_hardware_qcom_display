@@ -97,8 +97,10 @@ class HWPeripheralDRM : public HWDeviceDRM {
   drm_msm_ad4_roi_cfg ad4_roi_cfg_ = {};
   bool needs_ds_update_ = false;
   void PopulateBitClkRates();
+  void WriteDozeBacklight(int mode);
   std::vector<uint64_t> bitclk_rates_;
   std::string brightness_base_path_ = "";
+  int last_doze_backlight_ = 0;
 };
 
 }  // namespace sdm

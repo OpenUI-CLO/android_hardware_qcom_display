@@ -610,10 +610,43 @@ DisplayError HWPeripheralDRM::SetDisplayDppsAdROI(void *payload) {
   return err;
 }
 
+void HWPeripheralDRM::WriteDozeBacklight(int mode) {
+  static constexpr const char *kDozeBacklightNode = "/sys/class/drm/card0-DSI-1/doze_backlight";
+  int fd = Sys::open_(kDozeBacklightNode, O_WRONLY);
+  if (fd < 0) {
+    return;
+  }
+  char buf[8];
+  int bytes = snprintf(buf, sizeof(buf), "%d\n", mode);
+  if (bytes > 0) {
+    (void)Sys::pwrite_(fd, buf, static_cast<size_t>(bytes), 0);
+  }
+  Sys::close_(fd);
+}
+
 DisplayError HWPeripheralDRM::SetPanelBrightness(int level) {
   if (pending_doze_) {
     DLOGI("Doze state pending!! Skip for now");
     return kErrorDeferred;
+  }
+
+  // In hardware Doze (LP1/LP2), route brightness updates through the panel's
+  // doze_backlight node (1 = DOZE_HBM for bright ambient, 2 = DOZE_LBM for dim).
+  if (last_power_mode_ == DRMPowerMode::DOZE || last_power_mode_ == DRMPowerMode::DOZE_SUSPEND) {
+    if (level <= 0) {
+      return kErrorNone;
+    }
+    const int doze_mode = (level >= 400) ? 1 : 2;
+    if (last_doze_backlight_ != doze_mode) {
+      WriteDozeBacklight(doze_mode);
+      last_doze_backlight_ = doze_mode;
+    }
+    return kErrorNone;
+  }
+
+  if (last_doze_backlight_ != 0) {
+    WriteDozeBacklight(3);  // DOZE_BRIGHTNESS_TO_NORMAL
+    last_doze_backlight_ = 0;
   }
 
   char buffer[kMaxSysfsCommandLength] = {0};
