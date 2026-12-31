@@ -98,9 +98,12 @@ class HWPeripheralDRM : public HWDeviceDRM {
   bool needs_ds_update_ = false;
   void PopulateBitClkRates();
   void WriteDozeBacklight(int mode);
+  int GetDozeBacklight(int level);
+  void ApplyDozeBacklight();
   std::vector<uint64_t> bitclk_rates_;
   std::string brightness_base_path_ = "";
   int last_doze_backlight_ = 0;
+  int last_brightness_level_ = 0;
 };
 
 }  // namespace sdm

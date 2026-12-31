@@ -27,6 +27,7 @@ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include <limits.h>
 #include <fcntl.h>
 #include <utils/debug.h>
 #include <utils/sys.h>
@@ -169,9 +170,16 @@ DisplayError HWPeripheralDRM::Commit(HWLayers *hw_layers) {
   SetupConcurrentWriteback(hw_layer_info, false);
   SetIdlePCState();
 
+  const bool entering_doze = pending_doze_;
   DisplayError error = HWDeviceDRM::Commit(hw_layers);
   if (error != kErrorNone) {
     return error;
+  }
+
+  // The panel only enters its AOD mode with this write. Do not wait for a brightness change, which
+  // may never come.
+  if (entering_doze) {
+    ApplyDozeBacklight();
   }
 
   if (cwb_config_.enabled && (error == kErrorNone)) {
@@ -624,22 +632,47 @@ void HWPeripheralDRM::WriteDozeBacklight(int mode) {
   Sys::close_(fd);
 }
 
+int HWPeripheralDRM::GetDozeBacklight(int level) {
+  // AOD brightness of the panel, about 0.24 nit per step: 2, 6, 20 and 60 nit.
+  static constexpr struct {
+    int max_level;
+    int panel_level;
+  } kDozeLevels[] = {{250, 0x0a}, {560, 0x1a}, {1080, 0x55}, {INT_MAX, 0xff}};
+  static constexpr int kDozeBacklightLevel = 0x100;
+
+  int panel_level = 0;
+  for (const auto &doze_level : kDozeLevels) {
+    panel_level = doze_level.panel_level;
+    if (level < doze_level.max_level) {
+      break;
+    }
+  }
+  return kDozeBacklightLevel | panel_level;
+}
+
+void HWPeripheralDRM::ApplyDozeBacklight() {
+  last_doze_backlight_ = GetDozeBacklight(last_brightness_level_);
+  WriteDozeBacklight(last_doze_backlight_);
+}
+
 DisplayError HWPeripheralDRM::SetPanelBrightness(int level) {
+  if (level > 0) {
+    last_brightness_level_ = level;
+  }
+
   if (pending_doze_) {
     DLOGI("Doze state pending!! Skip for now");
     return kErrorDeferred;
   }
 
   // In hardware Doze (LP1/LP2), route brightness updates through the panel's
-  // doze_backlight node (1 = DOZE_HBM for bright ambient, 2 = DOZE_LBM for dim).
+  // doze_backlight node.
   if (last_power_mode_ == DRMPowerMode::DOZE || last_power_mode_ == DRMPowerMode::DOZE_SUSPEND) {
     if (level <= 0) {
       return kErrorNone;
     }
-    const int doze_mode = (level >= 400) ? 1 : 2;
-    if (last_doze_backlight_ != doze_mode) {
-      WriteDozeBacklight(doze_mode);
-      last_doze_backlight_ = doze_mode;
+    if (last_doze_backlight_ != GetDozeBacklight(level)) {
+      ApplyDozeBacklight();
     }
     return kErrorNone;
   }
