@@ -365,8 +365,7 @@ DisplayError ResourceDefault::PostCommit(Handle display_ctx, HWLayers *hw_layers
   // handoff pipes which are used by splash screen
   if ((frame_count == 0) && (hw_block_type == kHWBuiltIn)) {
     for (uint32_t i = 0; i < num_pipe_; i++) {
-      if (src_pipes_[i].hw_block_type == hw_block_type &&
-          src_pipes_[i].owner == kPipeOwnerKernelMode) {
+      if (src_pipes_[i].owner == kPipeOwnerKernelMode) {
         src_pipes_[i].owner = kPipeOwnerUserMode;
       }
     }
