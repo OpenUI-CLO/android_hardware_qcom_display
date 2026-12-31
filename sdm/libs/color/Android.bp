@@ -1,0 +1,22 @@
+cc_library_shared {
+    name: "libsdm-color",
+    vendor: true,
+    header_libs: [
+        "display_headers",
+        "qti_kernel_headers",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wno-unused-parameter",
+        "-DLOG_TAG=\"SDM\"",
+    ],
+    shared_libs: [
+        "libcutils",
+        "liblog",
+    ],
+    srcs: [
+        "color_lut.cpp",
+        "color_manager_impl.cpp",
+    ],
+}
