@@ -60,6 +60,8 @@ class Strategy {
 
  private:
   void GenerateROI();
+  bool SelectDirectComposition(const StrategyConstraints &constraints);
+  bool GetDirectLayer(const Layer &layer, Layer *hw_layer);
 
   ExtensionInterface *extension_intf_ = NULL;
   StrategyInterface *strategy_intf_ = NULL;
@@ -74,6 +76,9 @@ class Strategy {
   DisplayConfigVariableInfo fb_config_ = {};
   bool extn_start_success_ = false;
   bool disable_gpu_comp_ = false;
+  bool disable_direct_comp_ = false;
+  bool direct_comp_tried_ = false;
+  PrimariesTransfer blend_space_ = {};
   BufferAllocator *buffer_allocator_ = NULL;
 };
 

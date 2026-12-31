@@ -118,7 +118,11 @@ class ResourceDefault : public ResourceInterface {
   uint32_t SearchPipe(HWBlockType hw_block_type, SourcePipe *src_pipes, uint32_t num_pipe);
   uint32_t GetPipe(HWBlockType hw_block_type, bool need_scale);
   bool IsScalingNeeded(const HWPipeInfo *pipe_info);
-  DisplayError Config(DisplayResourceContext *display_resource_ctx, HWLayers *hw_layers);
+  DisplayError Config(DisplayResourceContext *display_resource_ctx, const Layer &layer,
+                      uint32_t z_order, HWLayerConfig *layer_config);
+  DisplayError AcquirePipes(HWBlockType hw_block_type, HWLayerConfig *layer_config);
+  DisplayError SetQosData(const DisplayResourceContext &display_resource_ctx,
+                          HWLayers *hw_layers);
   DisplayError DisplaySplitConfig(DisplayResourceContext *display_resource_ctx,
                                  const LayerRect &src_rect, const LayerRect &dst_rect,
                                  HWLayerConfig *layer_config);

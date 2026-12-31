@@ -29,6 +29,7 @@
 #include <utils/formats.h>
 #include <utils/sys.h>
 #include <dlfcn.h>
+#include <inttypes.h>
 #include <algorithm>
 
 #include "resource_default.h"
@@ -222,22 +223,9 @@ DisplayError ResourceDefault::Prepare(Handle display_ctx, HWLayers *hw_layers) {
 
   DLOGV_IF(kTagResources, "==== Resource reserving start: hw_block_type = %d ====", hw_block_type);
 
-  if (layer_info.hw_layers.size() > 1) {
-    DLOGV_IF(kTagResources, "More than one FB layers");
-    return kErrorResources;
-  }
-
-  const Layer &layer = layer_info.hw_layers.at(0);
-
-  if (layer.composition != kCompositionGPUTarget) {
-    DLOGV_IF(kTagResources, "Not an FB layer");
+  const uint32_t layer_count = UINT32(layer_info.hw_layers.size());
+  if (!layer_count || layer_count > UINT32(kMaxSDELayers)) {
     return kErrorParameters;
-  }
-
-  error = Config(display_resource_ctx, hw_layers);
-  if (error != kErrorNone) {
-    DLOGV_IF(kTagResources, "Resource config failed");
-    return error;
   }
 
   for (uint32_t i = 0; i < num_pipe_; i++) {
@@ -246,49 +234,45 @@ DisplayError ResourceDefault::Prepare(Handle display_ctx, HWLayers *hw_layers) {
     }
   }
 
-  uint32_t left_index = num_pipe_;
-  uint32_t right_index = num_pipe_;
-  bool need_scale = false;
+  for (uint32_t i = 0; i < layer_count; i++) {
+    HWLayerConfig *layer_config = &hw_layers->config[i];
+    *layer_config = {};
 
-  struct HWLayerConfig &layer_config = hw_layers->config[0];
+    error = Config(display_resource_ctx, layer_info.hw_layers.at(i), i, layer_config);
+    if (error != kErrorNone) {
+      DLOGV_IF(kTagResources, "Resource config failed for layer %d", i);
+      return error;
+    }
 
-  HWPipeInfo *left_pipe = &layer_config.left_pipe;
-  HWPipeInfo *right_pipe = &layer_config.right_pipe;
-
-  // left pipe is needed
-  if (left_pipe->valid) {
-    need_scale = IsScalingNeeded(left_pipe);
-    left_index = GetPipe(hw_block_type, need_scale);
-    if (left_index >= num_pipe_) {
-      DLOGV_IF(kTagResources, "Get left pipe failed: hw_block_type = %d, need_scale = %d",
-               hw_block_type, need_scale);
+    error = AcquirePipes(hw_block_type, layer_config);
+    if (error != kErrorNone) {
+      DLOGV_IF(kTagResources, "No pipes for layer %d of %d, hw_block_type = %d", i, layer_count,
+               hw_block_type);
       ResourceStateLog();
-      goto CleanupOnError;
+      return error;
     }
   }
 
-  error = SetDecimationFactor(left_pipe);
-  if (error != kErrorNone) {
-    goto CleanupOnError;
+  return SetQosData(*display_resource_ctx, hw_layers);
+}
+
+DisplayError ResourceDefault::AcquirePipes(HWBlockType hw_block_type, HWLayerConfig *layer_config) {
+  HWPipeInfo *left_pipe = &layer_config->left_pipe;
+  HWPipeInfo *right_pipe = &layer_config->right_pipe;
+
+  uint32_t left_index = GetPipe(hw_block_type, IsScalingNeeded(left_pipe));
+  if (left_index >= num_pipe_ || SetDecimationFactor(left_pipe) != kErrorNone) {
+    return kErrorResources;
   }
 
   if (!right_pipe->valid) {
-    // assign single pipe
-    if (left_index < num_pipe_) {
-      left_pipe->pipe_id = src_pipes_[left_index].mdss_pipe_id;
-    }
-    DLOGV_IF(kTagResources, "1 pipe acquired for FB layer, left_pipe = %x", left_pipe->pipe_id);
+    left_pipe->pipe_id = src_pipes_[left_index].mdss_pipe_id;
     return kErrorNone;
   }
 
-  need_scale = IsScalingNeeded(right_pipe);
-
-  right_index = GetPipe(hw_block_type, need_scale);
-  if (right_index >= num_pipe_) {
-    DLOGV_IF(kTagResources, "Get right pipe failed: hw_block_type = %d, need_scale = %d",
-             hw_block_type, need_scale);
-    ResourceStateLog();
-    goto CleanupOnError;
+  uint32_t right_index = GetPipe(hw_block_type, IsScalingNeeded(right_pipe));
+  if (right_index >= num_pipe_ || SetDecimationFactor(right_pipe) != kErrorNone) {
+    return kErrorResources;
   }
 
   if (src_pipes_[right_index].priority < src_pipes_[left_index].priority) {
@@ -296,24 +280,69 @@ DisplayError ResourceDefault::Prepare(Handle display_ctx, HWLayers *hw_layers) {
     std::swap(left_index, right_index);
   }
 
-  // assign dual pipes
   left_pipe->pipe_id = src_pipes_[left_index].mdss_pipe_id;
   right_pipe->pipe_id = src_pipes_[right_index].mdss_pipe_id;
 
-  error = SetDecimationFactor(right_pipe);
-  if (error != kErrorNone) {
-    goto CleanupOnError;
+  return kErrorNone;
+}
+
+DisplayError ResourceDefault::SetQosData(const DisplayResourceContext &display_resource_ctx,
+                                         HWLayers *hw_layers) {
+  // A command mode panel takes the frame at the speed of the link, faster than the refresh rate.
+  constexpr float kTransferMargin = 1.5f;
+  constexpr float kMinClockHz = 300000000.0f;
+  constexpr float kBytesPerPixel = 4.0f;
+
+  hw_layers->qos_data = {};
+  if (!hw_res_info_.max_sde_clk || !hw_res_info_.max_bandwidth_high) {
+    // Without limits to compare with, the driver votes its maximum.
+    return kErrorNone;
   }
 
-  DLOGV_IF(kTagResources, "2 pipes acquired for FB layer, left_pipe = %x, right_pipe = %x",
-           left_pipe->pipe_id,  right_pipe->pipe_id);
+  const HWMixerAttributes &mixer = display_resource_ctx.mixer_attributes;
+  const float fps = std::max(FLOAT(display_resource_ctx.display_attributes.fps), 60.0f);
+  const uint32_t layer_count = UINT32(hw_layers->info.hw_layers.size());
+  float bytes_per_frame = 0.0f;
+  float max_downscale = 1.0f;
+
+  for (uint32_t i = 0; i < layer_count; i++) {
+    const HWLayerConfig &layer_config = hw_layers->config[i];
+    for (const HWPipeInfo *pipe : {&layer_config.left_pipe, &layer_config.right_pipe}) {
+      if (!pipe->valid) {
+        continue;
+      }
+      const LayerRect &src = pipe->src_roi;
+      const LayerRect &dst = pipe->dst_roi;
+      const float src_pixels = (src.right - src.left) * (src.bottom - src.top);
+      const float dst_pixels = (dst.right - dst.left) * (dst.bottom - dst.top);
+      bytes_per_frame += src_pixels * kBytesPerPixel;
+      max_downscale = std::max(max_downscale, src_pixels / dst_pixels);
+    }
+  }
+
+  const float max_bandwidth = FLOAT(hw_res_info_.max_bandwidth_high) * 1000.0f;
+  const float max_clock = FLOAT(hw_res_info_.max_sde_clk);
+  const float bandwidth = bytes_per_frame * fps * kTransferMargin;
+  const float clock =
+      FLOAT(mixer.width) * FLOAT(mixer.height) * fps * kTransferMargin * max_downscale;
+  if ((bandwidth > max_bandwidth || clock > max_clock) && layer_count > 1) {
+    return kErrorResources;
+  }
+
+  HWQosData &qos_data = hw_layers->qos_data;
+  qos_data.clock_hz = (clock >= max_clock) ? hw_res_info_.max_sde_clk
+                                           : UINT32(std::min(std::max(clock, kMinClockHz),
+                                                             max_clock));
+  const uint64_t vote = (bandwidth >= max_bandwidth) ? hw_res_info_.max_bandwidth_high * 1000
+                                                     : static_cast<uint64_t>(bandwidth);
+  qos_data.core_ab_bps = qos_data.core_ib_bps = vote;
+  qos_data.llcc_ab_bps = qos_data.llcc_ib_bps = vote;
+  qos_data.dram_ab_bps = qos_data.dram_ib_bps = vote;
+
+  DLOGV_IF(kTagResources, "%d layers, clock = %u Hz, bandwidth = %" PRIu64 " Bps", layer_count,
+           qos_data.clock_hz, vote);
 
   return kErrorNone;
-
-CleanupOnError:
-  DLOGV_IF(kTagResources, "Resource reserving failed! hw_block_type = %d", hw_block_type);
-
-  return kErrorResources;
 }
 
 DisplayError ResourceDefault::PostPrepare(Handle display_ctx, HWLayers *hw_layers) {
@@ -376,8 +405,13 @@ uint32_t ResourceDefault::SearchPipe(HWBlockType hw_block_type, SourcePipe *src_
   // search the pipe being used
   for (uint32_t i = 0; i < num_pipe; i++) {
     src_pipe = &src_pipes[i];
+    // The second rectangle of a pipe cannot be used on its own.
+    if (hw_res_info_.hw_pipes.at(src_pipe->index).master_pipe_id) {
+      continue;
+    }
     if (src_pipe->owner == kPipeOwnerUserMode && src_pipe->hw_block_type == kHWBlockMax) {
-      index = src_pipe->index;
+      // The position in src_pipes_, which is in priority order.
+      index = UINT32(src_pipe - src_pipes_.data());
       src_pipe->hw_block_type = hw_block_type;
       break;
     }
@@ -528,17 +562,15 @@ DisplayError ResourceDefault::DisplaySplitConfig(DisplayResourceContext *display
 }
 
 DisplayError ResourceDefault::Config(DisplayResourceContext *display_resource_ctx,
-                                HWLayers *hw_layers) {
-  HWLayersInfo &layer_info = hw_layers->info;
+                                     const Layer &layer, uint32_t z_order,
+                                     HWLayerConfig *layer_config) {
   DisplayError error = kErrorNone;
-  const Layer &layer = layer_info.hw_layers.at(0);
 
   error = ValidateLayerParams(&layer);
   if (error != kErrorNone) {
     return error;
   }
 
-  struct HWLayerConfig *layer_config = &hw_layers->config[0];
   HWPipeInfo &left_pipe = layer_config->left_pipe;
   HWPipeInfo &right_pipe = layer_config->right_pipe;
 
@@ -573,9 +605,9 @@ DisplayError ResourceDefault::Config(DisplayResourceContext *display_resource_ct
   }
 
   // set z_order, left_pipe should always be valid
-  left_pipe.z_order = 0;
+  left_pipe.z_order = z_order;
 
-  DLOGV_IF(kTagResources, "==== FB layer Config ====");
+  DLOGV_IF(kTagResources, "==== Layer %d Config ====", z_order);
   Log(kTagResources, "input layer src_rect", layer.src_rect);
   Log(kTagResources, "input layer dst_rect", layer.dst_rect);
   Log(kTagResources, "cropped src_rect", src_rect);
@@ -583,7 +615,7 @@ DisplayError ResourceDefault::Config(DisplayResourceContext *display_resource_ct
   Log(kTagResources, "left pipe src", layer_config->left_pipe.src_roi);
   Log(kTagResources, "left pipe dst", layer_config->left_pipe.dst_roi);
   if (right_pipe.valid) {
-    right_pipe.z_order = 0;
+    right_pipe.z_order = z_order;
     Log(kTagResources, "right pipe src", layer_config->right_pipe.src_roi);
     Log(kTagResources, "right pipe dst", layer_config->right_pipe.dst_roi);
   }

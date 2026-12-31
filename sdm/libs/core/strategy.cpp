@@ -24,6 +24,8 @@
 
 #include <utils/constants.h>
 #include <utils/debug.h>
+#include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "strategy.h"
@@ -64,6 +66,10 @@ DisplayError Strategy::Init() {
         display_id_, display_type_, hw_resource_info_, hw_panel_info_, mixer_attributes_,
         display_attributes_, fb_config_, &partial_update_intf_);
   }
+
+  int value = 0;
+  Debug::Get()->GetProperty(DISABLE_DIRECT_COMPOSITION_PROP, &value);
+  disable_direct_comp_ = (value == 1);
 
   return kErrorNone;
 }
@@ -108,9 +114,108 @@ DisplayError Strategy::Start(HWLayersInfo *hw_layers_info, uint32_t *max_attempt
     }
   }
 
-  *max_attempts = 1;
+  // Layers on their own pipes first, GPU composition if that is not possible.
+  direct_comp_tried_ = false;
+  *max_attempts = 2;
 
   return kErrorNone;
+}
+
+bool Strategy::GetDirectLayer(const Layer &layer, Layer *hw_layer) {
+  const LayerBuffer &buffer = layer.input_buffer;
+  const LayerBufferFlags &buffer_flags = buffer.flags;
+
+  if (layer.flags.skip || layer.flags.solid_fill || layer.flags.cursor ||
+      layer.flags.single_buffer || !buffer.buffer_id) {
+    return false;
+  }
+
+  if (buffer_flags.secure || buffer_flags.secure_display || buffer_flags.secure_camera ||
+      buffer_flags.hdr || buffer_flags.mask_layer || buffer_flags.interlace) {
+    return false;
+  }
+
+  switch (buffer.format) {
+    case kFormatRGBA8888:
+    case kFormatRGBX8888:
+    case kFormatBGRA8888:
+    case kFormatRGB565:
+    case kFormatRGBA8888Ubwc:
+    case kFormatRGBX8888Ubwc:
+    case kFormatBGR565Ubwc:
+      break;
+    default:
+      return false;
+  }
+
+  // The pipes blend what they read, so the pixels must be already in the color space of the display.
+  const ColorMetaData &color = buffer.color_metadata;
+  if (color.colorPrimaries != blend_space_.primaries ||
+      (color.transfer != Transfer_sRGB && color.transfer != Transfer_Gamma2_2)) {
+    return false;
+  }
+
+  if (layer.transform.rotation != 0.0f || layer.transform.flip_horizontal ||
+      layer.transform.flip_vertical) {
+    return false;
+  }
+
+  LayerRect src = layer.src_rect;
+  LayerRect dst = layer.dst_rect;
+  if (!IsValid(src) || !IsValid(dst) || (src.right - src.left) != (dst.right - dst.left) ||
+      (src.bottom - src.top) != (dst.bottom - dst.top) || src.left != floorf(src.left) ||
+      src.top != floorf(src.top) || src.left < 0.0f || src.top < 0.0f ||
+      src.right > FLOAT(buffer.unaligned_width) || src.bottom > FLOAT(buffer.unaligned_height)) {
+    return false;
+  }
+
+  // Remove what is out of the screen. Source and destination have the same size.
+  const float left = std::max(-dst.left, 0.0f);
+  const float top = std::max(-dst.top, 0.0f);
+  const float right = std::max(dst.right - FLOAT(mixer_attributes_.width), 0.0f);
+  const float bottom = std::max(dst.bottom - FLOAT(mixer_attributes_.height), 0.0f);
+  src = {src.left + left, src.top + top, src.right - right, src.bottom - bottom};
+  dst = {dst.left + left, dst.top + top, dst.right - right, dst.bottom - bottom};
+  if (!IsValid(src) || !IsValid(dst)) {
+    return false;
+  }
+
+  *hw_layer = layer;
+  hw_layer->src_rect = src;
+  hw_layer->dst_rect = dst;
+  hw_layer->composition = kCompositionSDE;
+  return true;
+}
+
+bool Strategy::SelectDirectComposition(const StrategyConstraints &constraints) {
+  const uint32_t layer_count = hw_layers_info_->app_layer_count;
+  LayerStack *layer_stack = hw_layers_info_->stack;
+
+  if (disable_direct_comp_ || constraints.safe_mode || layer_count > constraints.max_layers ||
+      fb_config_.x_pixels != mixer_attributes_.width ||
+      fb_config_.y_pixels != mixer_attributes_.height ||
+      hw_panel_info_.panel_orientation.flip_horizontal ||
+      hw_panel_info_.panel_orientation.flip_vertical) {
+    return false;
+  }
+
+  std::vector<Layer> hw_layers(layer_count);
+  for (uint32_t i = 0; i < layer_count; i++) {
+    if (!GetDirectLayer(*layer_stack->layers.at(i), &hw_layers.at(i))) {
+      DLOGV_IF(kTagStrategy, "Layer %d of %d needs the GPU", i, layer_count);
+      return false;
+    }
+  }
+
+  for (uint32_t i = 0; i < layer_count; i++) {
+    layer_stack->layers.at(i)->composition = kCompositionSDE;
+    layer_stack->layers.at(i)->request.flags.request_flags = 0;
+    hw_layers_info_->index.push_back(i);
+    hw_layers_info_->roi_index.push_back(0);
+  }
+  hw_layers_info_->hw_layers = std::move(hw_layers);
+
+  return true;
 }
 
 DisplayError Strategy::Stop() {
@@ -126,6 +231,17 @@ DisplayError Strategy::GetNextStrategy(StrategyConstraints *constraints) {
 
   if (extn_start_success_) {
     return strategy_intf_->GetNextStrategy(constraints);
+  }
+
+  hw_layers_info_->index.clear();
+  hw_layers_info_->roi_index.clear();
+  hw_layers_info_->hw_layers.clear();
+
+  if (!direct_comp_tried_) {
+    direct_comp_tried_ = true;
+    if (SelectDirectComposition(*constraints)) {
+      return kErrorNone;
+    }
   }
 
   // Do not fallback to GPU if GPU comp is disabled.
@@ -203,6 +319,10 @@ DisplayError Strategy::Reconfigure(const HWPanelInfo &hw_panel_info,
   DisplayError error = kErrorNone;
 
   if (!extension_intf_) {
+    hw_panel_info_ = hw_panel_info;
+    display_attributes_ = display_attributes;
+    mixer_attributes_ = mixer_attributes;
+    fb_config_ = fb_config;
     return kErrorNone;
   }
 
@@ -272,7 +392,8 @@ DisplayError Strategy::SetBlendSpace(const PrimariesTransfer &blend_space) {
   if (strategy_intf_) {
     return strategy_intf_->SetBlendSpace(blend_space);
   }
-  return kErrorNotSupported;
+  blend_space_ = blend_space;
+  return kErrorNone;
 }
 
 bool Strategy::CanSkipValidate() {
