@@ -93,6 +93,8 @@ class ColorInterface {
   virtual DisplayError ColorIntfGetDefaultModeID(PPFeaturesConfig *out_features,
                                                  uint32_t disp_id, int32_t *mode_id) = 0;
   virtual DisplayError ColorIntfCombineColorModes() = 0;
+  // Correct the tint of the panel while it lights the fingerprint sensor.
+  virtual DisplayError ColorIntfSetFodIllumination(PPFeaturesConfig *out_features, bool enable) = 0;
 
  protected:
   virtual ~ColorInterface() {}

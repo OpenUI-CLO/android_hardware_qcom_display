@@ -236,6 +236,10 @@ DisplayError ColorManagerProxy::ColorMgrSetColorTransform(uint32_t length,
   return color_intf_->ColorIntfSetColorTransform(&pp_features_, 0, length, trans_data);
 }
 
+DisplayError ColorManagerProxy::ColorMgrSetFodIllumination(bool enable) {
+  return color_intf_->ColorIntfSetFodIllumination(&pp_features_, enable);
+}
+
 DisplayError ColorManagerProxy::ColorMgrGetDefaultModeID(int32_t *mode_id) {
   return color_intf_->ColorIntfGetDefaultModeID(&pp_features_, 0, mode_id);
 }

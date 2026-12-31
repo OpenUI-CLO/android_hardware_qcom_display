@@ -19,6 +19,7 @@
 #include <private/color_interface.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -58,7 +59,13 @@ SDEGamutCfgWrapper *SDEGamutCfgWrapper::Init(uint32_t arg) {
 namespace {
 
 constexpr const char *kWhiteBalanceProperty = "persist.vendor.openui.display.white_balance";
+constexpr const char *kFodGainProperty = "persist.vendor.openui.display.fod_gain";
+// The white of the panel gets redder in the high brightness that lights the fingerprint sensor.
+constexpr ColorVector kFodGain = {0.92f, 1.03f, 1.05f};
+constexpr ColorVector kNoGain = {1.0f, 1.0f, 1.0f};
 constexpr int kColorTransformSize = 16;
+using ColorTransform = std::array<double, kColorTransformSize>;
+constexpr ColorTransform kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 struct ColorMode {
   const char *name;
@@ -77,18 +84,18 @@ constexpr ColorMode kModes[] = {
 constexpr int kModeCount = sizeof(kModes) / sizeof(kModes[0]);
 
 // Gain of red, green and blue in thousandths, as "1000,985,960".
-ColorVector ReadWhiteBalance() {
+ColorVector ReadGain(const char *property, const ColorVector &fallback, int max) {
   char value[PROPERTY_VALUE_MAX] = {};
-  int gain[3] = {1000, 1000, 1000};
-  if (property_get(kWhiteBalanceProperty, value, "") <= 0 ||
+  int gain[3] = {};
+  if (property_get(property, value, "") <= 0 ||
       sscanf(value, "%d,%d,%d", &gain[0], &gain[1], &gain[2]) != 3) {
-    return {1.0f, 1.0f, 1.0f};
+    return fallback;
   }
-  ColorVector white;
+  ColorVector out;
   for (int i = 0; i < 3; i++) {
-    white[i] = static_cast<float>(std::clamp(gain[i], 700, 1000)) / 1000.0f;
+    out[i] = static_cast<float>(std::clamp(gain[i], 700, max)) / 1000.0f;
   }
-  return white;
+  return out;
 }
 
 class ColorManagerImpl : public ColorInterface {
@@ -122,23 +129,20 @@ class ColorManagerImpl : public ColorInterface {
       return kErrorNotSupported;
     }
 
-    bool identity = true;
-    for (int i = 0; i < kColorTransformSize; i++) {
-      identity = identity && trans_data[i] == ((i % 5) ? 0.0 : 1.0);
-    }
+    std::copy_n(trans_data, kColorTransformSize, transform_.begin());
+    return InstallPcc(out_features);
+  }
 
-    auto *feature = TPPFeatureInfo<SDEPccV4Cfg>::Init();
-    if (!feature) {
-      return kErrorMemory;
+  DisplayError ColorIntfSetFodIllumination(PPFeaturesConfig *out_features, bool enable) override {
+    if (!out_features) {
+      return kErrorParameters;
     }
-    feature->feature_version_ = PPFeatureVersion::kSDEPccV4;
-    feature->feature_id_ = kGlobalColorFeaturePcc;
-    feature->enable_flags_ = identity ? kOpsDisable : kOpsEnable;
-    // The framework sends the matrices for linear light except with the native mode. The transform
-    // is sent again after each change of mode.
-    FillPcc(trans_data, kModes[mode_id_].gamut != ColorGamut::kNative,
-            feature->GetParamsReference()->GetConfig());
-    return Install(out_features, feature);
+    if (enable == fod_illumination_) {
+      return kErrorNone;
+    }
+    fod_illumination_ = enable;
+    fod_gain_ = enable ? ReadGain(kFodGainProperty, kFodGain, 1300) : kNoGain;
+    return InstallPcc(out_features);
   }
 
   DisplayError ColorIntfSetDisplayMode(PPFeaturesConfig *out_features, uint32_t disp_id,
@@ -149,7 +153,7 @@ class ColorManagerImpl : public ColorInterface {
     ColorProfile profile;
     profile.gamut = kModes[mode_id].gamut;
     profile.enhanced = kModes[mode_id].enhanced;
-    profile.white = ReadWhiteBalance();
+    profile.white = ReadGain(kWhiteBalanceProperty, kNoGain, 1000);
 
     auto *feature =
         TPPFeatureInfo<SDEGamutCfgWrapper>::Init(SDEGamutCfgWrapper::GAMUT_FINE_MODE);
@@ -219,6 +223,23 @@ class ColorManagerImpl : public ColorInterface {
   DisplayError ColorIntfCombineColorModes() override { return kErrorNone; }
 
  private:
+  DisplayError InstallPcc(PPFeaturesConfig *out_features) {
+    const bool identity = transform_ == kIdentity && fod_gain_ == kNoGain;
+
+    auto *feature = TPPFeatureInfo<SDEPccV4Cfg>::Init();
+    if (!feature) {
+      return kErrorMemory;
+    }
+    feature->feature_version_ = PPFeatureVersion::kSDEPccV4;
+    feature->feature_id_ = kGlobalColorFeaturePcc;
+    feature->enable_flags_ = identity ? kOpsDisable : kOpsEnable;
+    // The framework sends the matrices for linear light except with the native mode. The transform
+    // is sent again after each change of mode.
+    FillPcc(transform_.data(), kModes[mode_id_].gamut != ColorGamut::kNative, fod_gain_,
+            feature->GetParamsReference()->GetConfig());
+    return Install(out_features, feature);
+  }
+
   DisplayError Install(PPFeaturesConfig *out_features, PPFeatureInfo *feature) {
     Locker &locker(out_features->GetLocker());
     SCOPE_LOCK(locker);
@@ -230,6 +251,9 @@ class ColorManagerImpl : public ColorInterface {
   const bool has_gamut_;
   const bool has_pcc_;
   int32_t mode_id_ = 0;
+  ColorTransform transform_ = kIdentity;
+  bool fod_illumination_ = false;
+  ColorVector fod_gain_ = kNoGain;
 };
 
 std::mutex g_lock;

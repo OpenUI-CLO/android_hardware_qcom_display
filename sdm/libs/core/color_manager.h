@@ -70,6 +70,7 @@ class ColorManagerProxy {
   DisplayError ColorMgrSetMode(int32_t color_mode_id);
   DisplayError ColorMgrGetModeInfo(int32_t mode_id, AttrVal *query);
   DisplayError ColorMgrSetColorTransform(uint32_t length, const double *trans_data);
+  DisplayError ColorMgrSetFodIllumination(bool enable);
   DisplayError ColorMgrGetDefaultModeID(int32_t *mode_id);
   DisplayError ColorMgrCombineColorModes();
   bool NeedsPartialUpdateDisable();

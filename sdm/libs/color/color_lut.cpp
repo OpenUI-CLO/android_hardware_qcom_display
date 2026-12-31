@@ -186,7 +186,8 @@ void FillGamutTable(const ColorProfile &profile, SDEGamutCfg *config) {
   }
 }
 
-void FillPcc(const double *transform, bool linear_light, SDEPccV4Cfg *config) {
+void FillPcc(const double *transform, bool linear_light, const ColorVector &gain,
+             SDEPccV4Cfg *config) {
   SDEPccV4Coeff *rows[3] = {&config->red, &config->green, &config->blue};
   for (int i = 0; i < 3; i++) {
     // The sum of a row is what the channel gives for white: the tint. The rest of the matrix, such as
@@ -196,11 +197,13 @@ void FillPcc(const double *transform, bool linear_light, SDEPccV4Cfg *config) {
     if (linear_light && transform[12 + i] == 0.0 && tint > 0.0) {
       scale = std::pow(tint, 1.0 / kPanelGamma) / tint;
     }
+    const double encoded_gain = std::pow(static_cast<double>(gain[i]), 1.0 / kPanelGamma);
+    scale *= encoded_gain;
     *rows[i] = {};
     rows[i]->r = ToPccCoeff(transform[i] * scale);
     rows[i]->g = ToPccCoeff(transform[4 + i] * scale);
     rows[i]->b = ToPccCoeff(transform[8 + i] * scale);
-    rows[i]->c = ToPccOffset(transform[12 + i]);
+    rows[i]->c = ToPccOffset(transform[12 + i] * encoded_gain);
   }
 }
 

@@ -49,7 +49,9 @@ void FillGamutTable(const ColorProfile &profile, SDEGamutCfg *config);
 
 // Column-major 4x4 matrix, as SurfaceFlinger sends it, to the coefficients of the PCC block. The block
 // works on gamma-encoded values: with linear_light, tints meant for linear light are converted.
-void FillPcc(const double *transform, bool linear_light, SDEPccV4Cfg *config);
+// gain is one more tint, always for linear light.
+void FillPcc(const double *transform, bool linear_light, const ColorVector &gain,
+             SDEPccV4Cfg *config);
 
 }  // namespace sdm
 

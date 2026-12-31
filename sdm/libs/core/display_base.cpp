@@ -300,6 +300,10 @@ DisplayError DisplayBase::Prepare(LayerStack *layer_stack) {
     return error;
   }
 
+  if (color_mgr_) {
+    color_mgr_->ColorMgrSetFodIllumination(layer_stack->flags.fod_illumination_present);
+  }
+
   if (color_mgr_ && color_mgr_->NeedsPartialUpdateDisable()) {
     DisablePartialUpdateOneFrame();
   }
