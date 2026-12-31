@@ -1107,6 +1107,10 @@ DisplayError HWDeviceDRM::Standby() {
   return kErrorNone;
 }
 
+// MI_FOD_ILLUMINATION of the display driver, which leaves the high brightness for the fingerprint
+// sensor with the first frame without it.
+static constexpr uint32_t kFodIllumination = 0x100;
+
 void HWDeviceDRM::SetupAtomic(HWLayers *hw_layers, bool validate) {
   if (default_mode_) {
     return;
@@ -1281,6 +1285,9 @@ void HWDeviceDRM::SetupAtomic(HWLayers *hw_layers, bool validate) {
   if (update_config) {
     SetSolidfillStages();
     SetQOSData(qos_data);
+    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MI_FOD_SYNC_INFO, token_.crtc_id,
+                              hw_layer_info.stack->flags.fod_illumination_present
+                                  ? kFodIllumination : 0);
     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_SECURITY_LEVEL, token_.crtc_id, crtc_security_level);
   }
 

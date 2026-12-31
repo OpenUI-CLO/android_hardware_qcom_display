@@ -118,6 +118,7 @@ class HWCLayer {
   bool HasMetaDataRefreshRate() { return has_metadata_refresh_rate_; }
   void SetLayerAsMask();
   bool BufferLatched() { return buffer_flipped_; }
+  bool IsFodIllumination() { return fod_illumination_; }
   void ResetBufferFlip() { buffer_flipped_ = false; }
 #ifdef FOD_ZPOS
   bool IsFodPressed() { return fod_pressed_; }
@@ -142,6 +143,7 @@ class HWCLayer {
   bool non_integral_source_crop_ = false;
   bool has_metadata_refresh_rate_ = false;
   bool buffer_flipped_ = false;
+  bool fod_illumination_ = false;
 #ifdef FOD_ZPOS
   bool fod_pressed_ = false;
 #endif

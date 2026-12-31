@@ -802,6 +802,7 @@ void HWCDisplay::BuildLayerStack() {
     }
 
     layer_stack_.flags.mask_present |= layer->input_buffer.flags.mask_layer;
+    layer_stack_.flags.fod_illumination_present |= hwc_layer->IsFodIllumination();
 
     layer_stack_.layers.push_back(layer);
   }

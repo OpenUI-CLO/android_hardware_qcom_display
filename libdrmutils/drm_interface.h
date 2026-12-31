@@ -315,9 +315,8 @@ enum struct DRMOps {
   CRTC_SET_CAPTURE_MODE,
   /*
    * Op: Xiaomi "mi_fod_sync_info" CRTC property (MIUI libsdedrm.so).
-   * Kept only so the opcodes match that blob. Not used by SDM.
    * Arg: uint32_t - CRTC ID
-   *      uint32_t - value
+   *      uint32_t - mi_dimlayer_type bits
    */
   CRTC_SET_MI_FOD_SYNC_INFO,
   /*

@@ -23,10 +23,15 @@
 #include <utility>
 #include <cmath>
 #include <qdMetaData.h>
+#include <string.h>
+#include <string_view>
 
 #define __CLASS__ "HWCLayer"
 
 namespace sdm {
+
+// Window of the app that lights the fingerprint sensor under the display.
+static constexpr char kFodIlluminationWindow[] = "OpenUIFodIllumination";
 
 std::atomic<hwc2_layer_t> HWCLayer::next_id_(1);
 
@@ -274,6 +279,13 @@ HWC2::Error HWCLayer::SetLayerBuffer(buffer_handle_t buffer, int32_t acquire_fen
   layer_buffer->flags.video = (handle->buffer_type == BUFFER_TYPE_VIDEO) ? true : false;
   if (SetMetaData(const_cast<private_handle_t *>(handle), layer_) != kErrorNone) {
     return HWC2::Error::BadLayer;
+  }
+
+  // The metadata is mapped at this point. The name is the one of the window that owns the buffer.
+  if (handle->base_metadata) {
+    const MetaData_t *metadata = reinterpret_cast<const MetaData_t *>(handle->base_metadata);
+    const std::string_view name(metadata->name, strnlen(metadata->name, sizeof(metadata->name)));
+    fod_illumination_ = name.find(kFodIlluminationWindow) != std::string_view::npos;
   }
 
   // TZ Protected Buffer - L1

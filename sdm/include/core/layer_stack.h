@@ -297,6 +297,8 @@ struct LayerStackFlags {
       uint32_t scaling_rgb_layer_present : 1;  //!< Set if scaling rgb layer is present
 
       uint32_t fod_pressed_present : 1;
+
+      uint32_t fod_illumination_present : 1;  //!< Set if a layer lights the fingerprint sensor.
     };
 
     uint32_t flags = 0;               //!< For initialization purpose only.
